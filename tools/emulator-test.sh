@@ -32,8 +32,26 @@ adb logcat -c || true
 
 echo "== Debug APK: end-to-end =="
 adb install -r -g "$DEBUG_APK"
-# Pre-approve the VPN (the dialog Android shows the first time) for the test.
-adb shell appops set "$PKG" ACTIVATE_VPN allow
+# The VPN permission: try to pre-approve it, then answer Android's "Connection request" dialog like a person.
+adb shell appops set "$PKG" ACTIVATE_VPN allow || true
+echo "appops: $(adb shell appops get "$PKG" ACTIVATE_VPN 2>&1)"
+vpn_consent() {
+  adb shell am start -n "$PKG/.TestConsentActivity" >/dev/null
+  for i in $(seq 1 15); do
+    sleep 1
+    results | grep -q "^CONSENT" && break
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || continue
+    xml=$(adb shell cat /sdcard/ui.xml 2>/dev/null || true)
+    # The OK button of the dialog (android:id/button1).
+    b=$(echo "$xml" | grep -o 'resource-id="android:id/button1"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | grep -o 'bounds="[^"]*"' | head -1)
+    if [ -n "$b" ]; then
+      read -r x1 y1 x2 y2 <<<"$(echo "$b" | grep -o '[0-9]*' | tr '\n' ' ')"
+      adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
+      echo "tapped OK on Android's VPN connection request"
+    fi
+  done
+  results | grep "^CONSENT" | tail -1
+}
 tab home; shot 01-home-empty 5
 alive && pass "app starts" || bad "app is not running after start"
 tab speed; shot 02-speed
@@ -50,6 +68,9 @@ for i in $(seq 1 30); do last DIAG | grep -q "DIAG" && break; sleep 2; done
 d=$(last DIAG); echo "$d"
 [ -n "$d" ] && pass "diagnostics ran" || bad "diagnostics didn't finish"
 
+c=$(vpn_consent); echo "$c"
+echo "$c" | grep -qE "CONSENT (granted|already)" && pass "Android allowed the VPN ($c)" || bad "Android's VPN permission not granted: $c"
+tab home; sleep 2
 send CONNECT
 sleep 2; results | tail -2
 on=""
