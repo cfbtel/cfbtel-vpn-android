@@ -44,7 +44,7 @@ class TestReceiver : BroadcastReceiver() {
                         val page = runCatching { Http.get(url, 10_000, "*/*").body.trim() }.getOrElse { "ERROR ${it.message}" }
                         val name = intent.getStringExtra("name") ?: "www.microsoft.com"
                         val dns = runCatching { InetAddress.getByName(name).hostAddress }.getOrElse { "ERROR ${it.message}" }
-                        "PROBE phase=${st.phase} handshake=${st.handshakeAt > 0} rx=${st.rx} tx=${st.tx} page=[$page] dns=[$dns]"
+                        "PROBE phase=${st.phase} busy=${st.busy} handshake=${st.handshakeAt > 0} rx=${st.rx} tx=${st.tx} page=[$page] dns=[$dns] error=[${st.error ?: ""}]"
                     }
                     "com.cfbtel.vpn.test.DIAG" -> {
                         val st = app.vpn.state.value

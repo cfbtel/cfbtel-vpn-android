@@ -124,7 +124,20 @@ class VpnManager(context: Context, private val store: OfficeStore, private val p
                     markOff()
                 }
                 AppLog.i("Connecting to ${office.office} (${office.endpoint})")
-                backend.setState(tunnel(id), Tunnel.State.UP, office.parsed)
+                // WireGuard's backend waits only 2 seconds for Android to start its VPN service; the first start
+                // on a slow phone can take longer, so try again (the service is running by then).
+                var attempt = 1
+                while (true) {
+                    try {
+                        backend.setState(tunnel(id), Tunnel.State.UP, office.parsed)
+                        break
+                    } catch (e: BackendException) {
+                        if (e.reason != BackendException.Reason.UNABLE_TO_START_VPN || attempt >= 3) throw e
+                        AppLog.i("Android's VPN service is slow to start; trying again ($attempt)")
+                        attempt++
+                        Thread.sleep(1000)
+                    }
+                }
                 prefs.lastOn = id
                 _state.update { it.copy(activeId = id, phase = Phase.CONNECTING, since = System.currentTimeMillis(), rx = 0, tx = 0, handshakeAt = 0, samples = emptyList(), busy = false) }
                 startPolling(id)

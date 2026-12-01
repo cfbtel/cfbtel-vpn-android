@@ -51,6 +51,7 @@ d=$(last DIAG); echo "$d"
 [ -n "$d" ] && pass "diagnostics ran" || bad "diagnostics didn't finish"
 
 send CONNECT
+sleep 2; results | tail -2
 on=""
 for i in $(seq 1 30); do
   send PROBE --es url http://10.99.0.1/ --es name www.cloudflare.com
@@ -59,11 +60,16 @@ for i in $(seq 1 30); do
   if echo "$p" | grep -q "phase=ON"; then on="$p"; break; fi
 done
 echo "${on:-$(last PROBE)}"
-[ -n "$on" ] && pass "connected (handshake with the test office)" || bad "never connected: $(last PROBE)"
+if [ -n "$on" ]; then pass "connected (handshake with the test office)"; else
+  bad "never connected: $(last PROBE)"
+  echo "---- app and WireGuard log ----"
+  adb logcat -d | grep -E "CFBTEL-VPN|WireGuard|GoBackend|wg-go|AndroidRuntime|VpnService" | tail -80 || true
+  echo "-------------------------------"
+fi
 send PROBE --es url http://10.99.0.1/ --es name www.cloudflare.com; sleep 4
 p=$(last PROBE); echo "$p"
 echo "$p" | grep -q "page=\[CFBTEL VPN test OK\]" && pass "web page through the tunnel" || bad "web page through the tunnel"
-echo "$p" | grep -qE "dns=\[[0-9]" && pass "names resolve through the office DNS" || bad "names don't resolve through the office DNS"
+echo "$p" | grep -q "phase=ON" && echo "$p" | grep -qE "dns=\[[0-9]" && pass "names resolve through the office DNS" || bad "names don't resolve through the office DNS"
 adb shell dumpsys connectivity | grep -qi "VPN CONNECTED\|VPN.*CONNECTED\|transports: VPN" && pass "Android shows the VPN as connected" || echo "note: couldn't confirm the VPN in dumpsys"
 sleep 6
 tab home; shot 05-home-connected 4
