@@ -21,7 +21,7 @@ shot() { sleep "${2:-3}"; adb exec-out screencap -p > "$OUT/$1.png"; echo "scree
 tab() { adb shell am start -n "$PKG/.MainActivity" --es tab "$1" >/dev/null; }
 send() { adb shell am broadcast -n "$PKG/.TestReceiver" -a "com.cfbtel.vpn.test.$1" "${@:2}" >/dev/null; }
 results() { adb shell run-as "$PKG" cat files/test.txt 2>/dev/null || true; }
-last() { results | grep "^$1" | tail -1; }
+last() { results | grep "^$1" | tail -1 || true; }
 alive() { adb shell pidof "$PKG" >/dev/null 2>&1; }
 
 adb wait-for-device
@@ -35,7 +35,9 @@ adb install -r -g "$DEBUG_APK"
 # The VPN permission: try to pre-approve it, then answer Android's "Connection request" dialog like a person.
 adb shell appops set "$PKG" ACTIVATE_VPN allow || true
 echo "appops: $(adb shell appops get "$PKG" ACTIVATE_VPN 2>&1)"
-vpn_consent() {
+vpn_consent() (
+  # Searches below may find nothing on a try: no "exit on error" in here.
+  set +e +o pipefail
   adb shell am start -n "$PKG/.TestConsentActivity" >/dev/null
   for i in $(seq 1 15); do
     sleep 1
@@ -51,7 +53,7 @@ vpn_consent() {
     fi
   done
   results | grep "^CONSENT" | tail -1
-}
+)
 tab home; shot 01-home-empty 5
 alive && pass "app starts" || bad "app is not running after start"
 tab speed; shot 02-speed
@@ -68,7 +70,7 @@ for i in $(seq 1 30); do last DIAG | grep -q "DIAG" && break; sleep 2; done
 d=$(last DIAG); echo "$d"
 [ -n "$d" ] && pass "diagnostics ran" || bad "diagnostics didn't finish"
 
-c=$(vpn_consent); echo "$c"
+c=$(vpn_consent || true); echo "$c"
 echo "$c" | grep -qE "CONSENT (granted|already)" && pass "Android allowed the VPN ($c)" || bad "Android's VPN permission not granted: $c"
 tab home; sleep 2
 send CONNECT
