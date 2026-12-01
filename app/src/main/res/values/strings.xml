@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CFBTEL VPN</string>
+    <string name="restriction_portal_title">CFBTEL VPN page</string>
+    <string name="restriction_portal_desc">Address of your company\'s CFBTEL staff VPN page, starting with https://. Leave empty to use the one built into the app.</string>
+    <string name="tile_off">Off</string>
+    <string name="tile_connecting">Connecting…</string>
+</resources>

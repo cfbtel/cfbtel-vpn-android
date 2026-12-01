@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Managed settings for administrators (Intune, Google endpoint management and other MDM). -->
+<restrictions xmlns:android="http://schemas.android.com/apk/res/android">
+    <restriction
+        android:key="portal_url"
+        android:title="@string/restriction_portal_title"
+        android:description="@string/restriction_portal_desc"
+        android:restrictionType="string"
+        android:defaultValue="" />
+</restrictions>

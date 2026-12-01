@@ -1,0 +1,121 @@
+# Publishes CFBTEL VPN for Android when version.properties changes on main: builds the APK signed with CFBTEL's
+# release key, runs the same emulator test as Check, then creates the GitHub release (APK + .sha256) that the
+# staff VPN page and the app's updater download.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [version.properties]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CFBTEL_PORTAL_URL: ${{ secrets.CFBTEL_PORTAL_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Version
+        id: v
+        run: |
+          v=$(grep '^versionName=' version.properties | cut -d= -f2)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" > /dev/null 2>&1; then echo "Release v$v already exists."; exit 1; fi
+          grep -q "^## $v" CHANGELOG.md || { echo "Add a '## $v' section to CHANGELOG.md first."; exit 1; }
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Check the secrets
+        env:
+          P12: ${{ secrets.ANDROID_KEYSTORE_P12 }}
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$CFBTEL_PORTAL_URL" ] || { echo "Secret CFBTEL_PORTAL_URL is missing."; exit 1; }
+          [ -n "$P12" ] && [ -n "$PW" ] || { echo "Secrets ANDROID_KEYSTORE_P12 / ANDROID_KEYSTORE_PASSWORD are missing (see README)."; exit 1; }
+          echo "$P12" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "CFBTEL_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: tools/vpntest/go.mod
+          cache-dependency-path: tools/vpntest/go.sum
+
+      - name: Android SDK packages
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.1.0" > /dev/null
+
+      - name: Build, unit tests, lint
+        env:
+          CFBTEL_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease
+
+      - name: Check the signature
+        run: |
+          apksigner="$ANDROID_HOME/build-tools/36.1.0/apksigner"
+          "$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee /tmp/certs.txt
+          grep -q "Android Debug" /tmp/certs.txt && { echo "Signed with the debug key — refusing to publish."; exit 1; } || true
+          rm -f "$CFBTEL_KEYSTORE"
+
+      - name: Start the test office
+        run: |
+          cd tools/vpntest && go build -o vpntest . && cd ../..
+          nohup tools/vpntest/vpntest -conf /tmp/office.conf -endpoint 10.0.2.2:51820 -hold 40m > /tmp/vpntest.log 2>&1 &
+          for i in $(seq 1 20); do [ -s /tmp/office.conf ] && break; sleep 1; done
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Test on the emulator
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: OUT=ci-output bash tools/emulator-test.sh
+
+      - name: Test office report
+        run: |
+          touch /tmp/vpntest.done
+          for i in $(seq 1 15); do pgrep -f tools/vpntest/vpntest > /dev/null || break; sleep 1; done
+          cat /tmp/vpntest.log
+          ! grep -q "^FAIL" /tmp/vpntest.log
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/CFBTEL-VPN-$V.apk"
+          (cd dist && sha256sum "CFBTEL-VPN-$V.apk" > "CFBTEL-VPN-$V.apk.sha256")
+          awk -v v="## $V" '$0 ~ "^## " { if (p) exit; if (index($0, v) == 1) { p = 1; next } } p' CHANGELOG.md > /tmp/notes.md
+          gh release create "v$V" "dist/CFBTEL-VPN-$V.apk" "dist/CFBTEL-VPN-$V.apk.sha256" \
+            --title "CFBTEL VPN for Android $V" --notes-file /tmp/notes.md --target "$GITHUB_SHA"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: release-check
+          path: ci-output/
+          retention-days: 30

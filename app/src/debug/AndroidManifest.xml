@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: lets the CI emulator test add a test office and connect (never in release builds). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name=".TestReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver"
+            xmlns:tools="http://schemas.android.com/tools">
+            <intent-filter>
+                <action android:name="com.cfbtel.vpn.test.IMPORT" />
+                <action android:name="com.cfbtel.vpn.test.CONNECT" />
+                <action android:name="com.cfbtel.vpn.test.DIAG" />
+                <action android:name="com.cfbtel.vpn.test.PROBE" />
+                <action android:name="com.cfbtel.vpn.test.DISCONNECT" />
+                <action android:name="com.cfbtel.vpn.test.REMOVE_ALL" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
